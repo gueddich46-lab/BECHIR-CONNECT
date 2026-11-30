@@ -1,5 +1,8 @@
-name: BECHIR CONNECT - test APK
-on: [push, workflow_dispatch]
+name: BECHIR CONNECT 0.2 - native QR test
+on:
+  push:
+    branches: [v0.2-native]
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
@@ -17,10 +20,11 @@ jobs:
       - name: Local server smoke test
         run: |
           mkdir -p /tmp/connect-test
-          javac -d /tmp/connect-test app/src/main/java/com/bechir/connect/LocalServer.java tests/LocalServerTest.java
+          javac -d /tmp/connect-test app/src/main/java/com/bechir/connect/LocalServer.java app/src/main/java/com/bechir/connect/NativeClient.java tests/LocalServerTest.java tests/NativeClientTest.java
           java -Dsun.net.http.allowRestrictedHeaders=true -cp /tmp/connect-test LocalServerTest
+          java -cp /tmp/connect-test NativeClientTest
       - run: gradle assembleDebug
       - uses: actions/upload-artifact@v4
         with:
-          name: BECHIR-CONNECT-0.1-TEST
+          name: BECHIR-CONNECT-0.2-TEST
           path: app/build/outputs/apk/debug/app-debug.apk
