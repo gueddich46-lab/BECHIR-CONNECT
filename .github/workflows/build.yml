@@ -1,7 +1,7 @@
-name: BECHIR CONNECT 0.2 - native QR test
+name: BECHIR CONNECT 0.3 - offline Wi-Fi test
 on:
   push:
-    branches: [v0.2-native]
+    branches: [v0.3-offline]
   workflow_dispatch:
 permissions:
   contents: read
@@ -26,5 +26,5 @@ jobs:
       - run: gradle assembleDebug
       - uses: actions/upload-artifact@v4
         with:
-          name: BECHIR-CONNECT-0.2-TEST
+          name: BECHIR-CONNECT-0.3-TEST
           path: app/build/outputs/apk/debug/app-debug.apk
