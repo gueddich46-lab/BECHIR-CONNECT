@@ -1,4 +1,4 @@
-name: BECHIR CONNECT 0.4.2 - QR camera dependency fix
+name: BECHIR CONNECT 0.4.3 - portrait QR scanner
 on:
   push:
     branches: [v0.4-direct]
@@ -35,10 +35,10 @@ jobs:
           for dex in /tmp/connect-dex/classes*.dex; do
             "$DEXDUMP" "$dex" >> /tmp/connect-dex/classes.txt
           done
-          for cls in androidx/core/content/ContextCompat androidx/core/app/ActivityCompat com/journeyapps/barcodescanner/CaptureManager; do
+          for cls in androidx/core/content/ContextCompat androidx/core/app/ActivityCompat com/journeyapps/barcodescanner/CaptureManager com/bechir/connect/PortraitCaptureActivity; do
             grep -E "Class descriptor[[:space:]]*: 'L${cls};'" /tmp/connect-dex/classes.txt
           done
       - uses: actions/upload-artifact@v4
         with:
-          name: BECHIR-CONNECT-0.4.2-TEST
+          name: BECHIR-CONNECT-0.4.3-TEST
           path: app/build/outputs/apk/debug/app-debug.apk
