@@ -2,7 +2,7 @@ plugins { id("com.android.application") }
 android {
  namespace = "com.bechir.connect"
  compileSdk = 35
- defaultConfig { applicationId = "com.bechir.connect"; minSdk = 29; targetSdk = 34; versionCode = 9; versionName = "0.5.1" }
+ defaultConfig { applicationId = "com.bechir.connect"; minSdk = 29; targetSdk = 34; versionCode = 10; versionName = "0.6" }
  compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
 }
 // Keep the Kotlin standard library modules on the same version to avoid duplicate DEX classes.
