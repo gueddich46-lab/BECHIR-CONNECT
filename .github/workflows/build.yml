@@ -1,7 +1,7 @@
-name: BECHIR CONNECT 0.3 - offline Wi-Fi test
+name: BECHIR CONNECT 0.4 - Wi-Fi Direct and Bluetooth test
 on:
   push:
-    branches: [v0.3-offline]
+    branches: [v0.4-direct]
   workflow_dispatch:
 permissions:
   contents: read
@@ -26,5 +26,5 @@ jobs:
       - run: gradle assembleDebug
       - uses: actions/upload-artifact@v4
         with:
-          name: BECHIR-CONNECT-0.3-TEST
+          name: BECHIR-CONNECT-0.4-TEST
           path: app/build/outputs/apk/debug/app-debug.apk
