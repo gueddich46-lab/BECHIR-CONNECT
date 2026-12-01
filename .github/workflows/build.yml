@@ -1,4 +1,4 @@
-name: BECHIR CONNECT 0.5 - new interface and icon
+name: BECHIR CONNECT 0.5.1 - new branded icon
 on:
   push:
     branches: [v0.5-design]
@@ -40,5 +40,5 @@ jobs:
           done
       - uses: actions/upload-artifact@v4
         with:
-          name: BECHIR-CONNECT-0.5-TEST
+          name: BECHIR-CONNECT-0.5.1-TEST
           path: app/build/outputs/apk/debug/app-debug.apk
