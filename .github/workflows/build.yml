@@ -1,4 +1,4 @@
-name: BECHIR CONNECT 0.4.1 - runtime diagnostics test
+name: BECHIR CONNECT 0.4.2 - QR camera dependency fix
 on:
   push:
     branches: [v0.4-direct]
@@ -24,7 +24,21 @@ jobs:
           java -Dsun.net.http.allowRestrictedHeaders=true -cp /tmp/connect-test LocalServerTest
           java -cp /tmp/connect-test NativeClientTest
       - run: gradle assembleDebug
+      - name: Verify QR runtime classes in APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          DEXDUMP="$(find "$ANDROID_HOME/build-tools" -name dexdump | sort -V | tail -1)"
+          test -x "$DEXDUMP"
+          mkdir -p /tmp/connect-dex
+          unzip -o app/build/outputs/apk/debug/app-debug.apk 'classes*.dex' -d /tmp/connect-dex
+          for dex in /tmp/connect-dex/classes*.dex; do
+            "$DEXDUMP" "$dex" >> /tmp/connect-dex/classes.txt
+          done
+          for cls in androidx/core/content/ContextCompat androidx/core/app/ActivityCompat com/journeyapps/barcodescanner/CaptureManager; do
+            grep -E "Class descriptor[[:space:]]*: 'L${cls};'" /tmp/connect-dex/classes.txt
+          done
       - uses: actions/upload-artifact@v4
         with:
-          name: BECHIR-CONNECT-0.4.1-TEST
+          name: BECHIR-CONNECT-0.4.2-TEST
           path: app/build/outputs/apk/debug/app-debug.apk
