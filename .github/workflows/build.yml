@@ -1,10 +1,10 @@
-name: BECHIR CONNECT 0.6 - named Wi-Fi Direct network
+name: BECHIR CONNECT 0.7 - Wi-Fi QR and files QR
 on:
   push:
-    branches: [v0.6-network]
+    branches: [v0.7-qr]
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -20,7 +20,8 @@ jobs:
       - name: Local server smoke test
         run: |
           mkdir -p /tmp/connect-test
-          javac -d /tmp/connect-test app/src/main/java/com/bechir/connect/LocalServer.java app/src/main/java/com/bechir/connect/NativeClient.java tests/LocalServerTest.java tests/NativeClientTest.java
+          javac -d /tmp/connect-test app/src/main/java/com/bechir/connect/LocalServer.java app/src/main/java/com/bechir/connect/NativeClient.java tests/LocalServerTest.java tests/NativeClientTest.java app/src/main/java/com/bechir/connect/WifiQr.java tests/WifiQrTest.java
+          java -cp /tmp/connect-test com.bechir.connect.WifiQrTest
           java -Dsun.net.http.allowRestrictedHeaders=true -cp /tmp/connect-test LocalServerTest
           java -cp /tmp/connect-test NativeClientTest
       - run: gradle assembleDebug
@@ -40,5 +41,21 @@ jobs:
           done
       - uses: actions/upload-artifact@v4
         with:
-          name: BECHIR-CONNECT-0.6-TEST
+          name: BECHIR-CONNECT-0.7-APK
           path: app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Verify package and version, publish direct APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK=app/build/outputs/apk/debug/app-debug.apk
+          AAPT="$(find "$ANDROID_HOME/build-tools" -name aapt | sort -V | tail -1)"
+          "$AAPT" dump badging "$APK" | grep -F "package: name='com.bechir.connect' versionCode='11' versionName='0.7'"
+          cp "$APK" BECHIR-CONNECT-0.7.apk
+          if gh release view connect-v0.7 >/dev/null 2>&1; then
+            echo "Release already exists; not overwriting an approved asset."
+            exit 0
+          fi
+          gh release create connect-v0.7 BECHIR-CONNECT-0.7.apk --target "$GITHUB_SHA" --title "BECHIR CONNECT 0.7" --notes "Wi-Fi connection QR and separate file transfer QR; based on tested 0.6. Android debug APK. Device compatibility of the new QR flow requires testing."
