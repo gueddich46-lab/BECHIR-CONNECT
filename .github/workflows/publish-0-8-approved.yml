@@ -1,0 +1,76 @@
+name: Publish exact owner-approved BECHIR CONNECT 0.8
+on:
+  push:
+    branches: [connect-v0.8-publication]
+    paths: ['.github/workflows/publish-0-8-approved.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    if: github.repository == 'gueddich46-lab/BECHIR-CONNECT' && github.ref == 'refs/heads/connect-v0.8-publication'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SOURCE_COMMIT: 4f68597c2d2e8a448daecb5bedf9b51ea21011a3
+      BUILD_RUN: '50464807462'
+      ARTIFACT_ID: '17301545507'
+      ARTIFACT_SHA: 90842a4681bd0df7a6926cb648903a95183e2815a9e88734482a3d6b623f13b4
+      EXPECTED_CERT_SHA: ${{ secrets.CONNECT_SIGNER_SHA256 }}
+      TAG: connect-v0.8
+      APK: BECHIR-CONNECT-0.8.apk
+    steps:
+      - name: Validate exact successful artifact, signing certificate and app identity
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN" | jq -e --arg sha "$SOURCE_COMMIT" '.head_sha==$sha and .status=="completed" and .conclusion=="success"' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID" | jq -e --arg digest "sha256:$ARTIFACT_SHA" --arg sha "$SOURCE_COMMIT" --arg run "$BUILD_RUN" '.name=="BECHIR-CONNECT-0.8-SIGNED" and .expired==false and .digest==$digest and .workflow_run.head_sha==$sha and (.workflow_run.id|tostring)==$run' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" > "$RUNNER_TEMP/approved.zip"
+          echo "$ARTIFACT_SHA  $RUNNER_TEMP/approved.zip" | sha256sum -c -
+          mkdir "$RUNNER_TEMP/approved"
+          unzip -q "$RUNNER_TEMP/approved.zip" "$APK" SHA256.txt -d "$RUNNER_TEMP/approved"
+          cd "$RUNNER_TEMP/approved"
+          grep -Eq '^[0-9a-f]{64}  BECHIR-CONNECT-0\.8\.apk$' SHA256.txt
+          sha256sum --strict -c SHA256.txt
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT}}"
+          if [ ! -x "$sdk/build-tools/35.0.0/apksigner" ]; then
+            yes | "$sdk/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+            "$sdk/cmdline-tools/latest/bin/sdkmanager" "build-tools;35.0.0"
+          fi
+          "$sdk/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK" > "$RUNNER_TEMP/cert.txt"
+          test "$(grep -c '^Signer #[0-9]* certificate SHA-256 digest:' "$RUNNER_TEMP/cert.txt")" -eq 1
+          actual="$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$RUNNER_TEMP/cert.txt" | tr -d '[:space:]:' | tr '[:upper:]' '[:lower:]')"
+          expected="$(printf '%s' "$EXPECTED_CERT_SHA" | tr -d '[:space:]:' | tr '[:upper:]' '[:lower:]')"
+          [[ "$expected" =~ ^[a-f0-9]{64}$ ]]
+          test "$actual" = "$expected"
+          ! grep -qi 'CN=Android Debug' "$RUNNER_TEMP/cert.txt"
+          "$sdk/build-tools/35.0.0/aapt" dump badging "$APK" > "$RUNNER_TEMP/badging.txt"
+          grep -q "^package: name='com.bechir.connect' versionCode='12' versionName='0.8'" "$RUNNER_TEMP/badging.txt"
+          grep -q "^application-label:'BECHIR CONNECT'" "$RUNNER_TEMP/badging.txt"
+          if grep -q '^application-debuggable' "$RUNNER_TEMP/badging.txt"; then exit 1; fi
+          printf 'PASS exact APK, owner certificate and release identity.\n'
+          sha256sum "$APK"
+      - name: Upload draft, verify downloaded bytes, then publish
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo 'Release already exists; refusing to replace anything.' >&2
+            exit 1
+          fi
+          cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
+          ## BECHIR CONNECT 0.8
+          - تحسين جلسة النقل والإبلاغ عن الأخطاء والتحقق من حجم الملفات، وواجهة التقدم والتعرف على أنواع الملفات. الأيقونة مطابقة للمتجر، والاسم والحزمة com.bechir.connect محفوظان.
+          - أول توقيع دائم للمالك. توقيع الإصدار 0.7 مختلف، لذا يلزم تثبيت جديد لمرة واحدة بعد حفظ أي بيانات مهمة. لا تحذف التطبيق السابق إذا كنت بحاجة إلى بياناته.
+          - نجح البناء 50464807462 واختبارات النقل المحلية وQR وسلامة الملفات. وافق المالك على الاعتماد بعد استلام APK؛ توافق النقل الفعلي مع جميع الأجهزة غير مثبت.
+          NOTES
+          printf '\nPublic signing certificate SHA-256: %s\n' "$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$RUNNER_TEMP/cert.txt")" >> "$RUNNER_TEMP/notes.md"
+          gh release create "$TAG" -R "$GITHUB_REPOSITORY" --draft --target "$SOURCE_COMMIT" --title "BECHIR CONNECT 0.8" --notes-file "$RUNNER_TEMP/notes.md" "$RUNNER_TEMP/approved/$APK" "$RUNNER_TEMP/approved/SHA256.txt"
+          mkdir "$RUNNER_TEMP/released"
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" --pattern "$APK" --pattern SHA256.txt --dir "$RUNNER_TEMP/released"
+          cmp "$RUNNER_TEMP/approved/$APK" "$RUNNER_TEMP/released/$APK"
+          cmp "$RUNNER_TEMP/approved/SHA256.txt" "$RUNNER_TEMP/released/SHA256.txt"
+          gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --draft=false --latest
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,tagName --jq 'if .isDraft==false and .isPrerelease==false then .tagName else error("not published") end'
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)" = "$SOURCE_COMMIT"
+          echo 'PASS published release contains the byte-identical verified APK.'
