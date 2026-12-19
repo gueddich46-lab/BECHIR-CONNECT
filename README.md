@@ -1,2 +1,3 @@
-# BECHIR CONNECT 0.1
-Native Android 10+ local file transfer prototype. Use a trusted Wi-Fi network; HTTP is not encrypted. Test APK is debug-signed. No cloud, no account.
+# BECHIR CONNECT 0.8 candidate
+Based on official 0.7 (56ee44689d43891bb35acc6c4cd28a8d9d0e28eb). Android 10+, same package and UI, offline local file sharing over trusted Wi-Fi/QR, Wi-Fi Direct or paired Bluetooth. Local HTTP is unencrypted. Active user-initiated transfer sessions have a visible foreground service and stop when cancelled, expired, or the activity is destroyed; background reliability depends on the device. Use local files, not cloud providers. No automatic cloud/account access.
+Owner-signed release only; old debug signature requires a one-time migration after safeguarding data. No publication before owner testing.

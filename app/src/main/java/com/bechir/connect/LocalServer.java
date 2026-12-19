@@ -14,13 +14,17 @@ public final class LocalServer implements Closeable {
  public interface Progress { void report(String name,long done,long total,boolean complete); }
  private static final long MAX_UPLOAD=4L*1024*1024*1024;
  private final List<Source> files; private final Receiver receiver; private final Progress progress;
+ private final java.util.function.Consumer<String> failure;
  private final ServerSocket server; private final String token; private final String host;
  private final Set<Socket> sockets=ConcurrentHashMap.newKeySet();
  private final ThreadPoolExecutor workers=new ThreadPoolExecutor(3,3,0,TimeUnit.SECONDS,new ArrayBlockingQueue<>(6));
  private final ScheduledExecutorService expiry=Executors.newSingleThreadScheduledExecutor();
  private volatile boolean closed;
  public LocalServer(InetAddress ip,List<Source> files,Receiver receiver,Progress progress,Runnable expired) throws IOException {
-  this.files=new ArrayList<>(files); this.receiver=receiver; this.progress=progress;
+  this(ip,files,receiver,progress,expired,name->{});
+ }
+ public LocalServer(InetAddress ip,List<Source> files,Receiver receiver,Progress progress,Runnable expired,java.util.function.Consumer<String> failure) throws IOException {
+  this.files=new ArrayList<>(files); this.receiver=receiver; this.progress=progress; this.failure=failure;
   byte[] secret=new byte[24];new SecureRandom().nextBytes(secret);token=Base64.getUrlEncoder().withoutPadding().encodeToString(secret);
   server=new ServerSocket();server.bind(new InetSocketAddress(ip,0));host=ip.getHostAddress()+":"+server.getLocalPort();
   new Thread(this::accept,"connect-accept").start();expiry.schedule(()->{close();expired.run();},30,TimeUnit.MINUTES);
@@ -33,13 +37,13 @@ public final class LocalServer implements Closeable {
   String path=req[1],prefix="/"+token+"/";if(!host.equals(h.get("host"))||!path.startsWith(prefix)){reply(out,404,"Not found");return;}String route=path.substring(prefix.length());
   if(req[0].equals("GET")&&route.isEmpty()){byte[] html=page().getBytes(StandardCharsets.UTF_8);headers(out,200,"text/html; charset=utf-8",html.length,"");out.write(html);out.flush();return;}
   if(req[0].equals("GET")&&route.equals("manifest")){StringBuilder list=new StringBuilder("BECHIR-CONNECT/1\n");list.append(receiver!=null?"RECEIVE\n":"SEND\n");for(int i=0;i<files.size();i++){Source f=files.get(i);list.append(i).append('\t').append(f.size()).append('\t').append(URLEncoder.encode(f.name(),"UTF-8")).append('\n');}byte[] bytes=list.toString().getBytes(StandardCharsets.UTF_8);headers(out,200,"text/plain; charset=utf-8",bytes.length,"");out.write(bytes);out.flush();return;}
-  if(req[0].equals("GET")&&route.matches("file/[0-9]{1,6}")){int i=Integer.parseInt(route.substring(5));if(i>=files.size()){reply(out,404,"Not found");return;}Source f=files.get(i);try(InputStream src=f.open()){String name=URLEncoder.encode(f.name(),"UTF-8").replace("+","%20");headers(out,200,"application/octet-stream",f.size(),"Content-Disposition: attachment; filename*=UTF-8''"+name+"\r\n");copy(src,out,f.name(),f.size());out.flush();}return;}
+  if(req[0].equals("GET")&&route.matches("file/[0-9]{1,6}")){int i=Integer.parseInt(route.substring(5));if(i>=files.size()){reply(out,404,"Not found");return;}Source f=files.get(i);try(InputStream src=f.open()){String name=URLEncoder.encode(f.name(),"UTF-8").replace("+","%20");headers(out,200,"application/octet-stream",f.size(),"Content-Disposition: attachment; filename*=UTF-8''"+name+"\r\n");copy(src,out,f.name(),f.size());out.flush();}catch(IOException e){if(!closed)failure.accept(f.name());}return;}
   if(req[0].equals("POST")&&route.equals("upload")&&receiver!=null){if(!("http://"+host).equals(h.get("origin"))||h.containsKey("transfer-encoding")){reply(out,403,"Forbidden");return;}long len;try{len=Long.parseLong(h.getOrDefault("content-length","-1"));}catch(NumberFormatException e){len=-1;}if(len<0||len>MAX_UPLOAD){reply(out,413,"File too large or unknown size");return;}String filename;try{filename=URLDecoder.decode(h.getOrDefault("x-file-name","file"),"UTF-8");}catch(IllegalArgumentException e){reply(out,400,"Invalid filename");return;}filename=filename.replaceAll("[\\p{Cntrl}/\\\\]","_").trim();if(filename.isEmpty()||filename.equals(".")||filename.equals(".."))filename="file";if(filename.length()>150)filename=filename.substring(0,150);final String name=filename;final long total=len;
    InputStream bounded=new FilterInputStream(in){long remain=total,reported=0;public int read(byte[] b,int off,int n)throws IOException{if(remain==0)return -1;int r=super.read(b,off,(int)Math.min(n,remain));if(r<0)throw new EOFException("Incomplete upload");remain-=r;if(total-remain-reported>=256*1024){reported=total-remain;progress.report(name,reported,total,false);}return r;}public int read()throws IOException{byte[] one=new byte[1];return read(one,0,1)<0?-1:one[0]&255;}};
-   try{receiver.save(name,total,bounded);progress.report(name,total,total,true);reply(out,200,"OK");}catch(IOException e){reply(out,500,"Save failed");}return;}
+   try{receiver.save(name,total,bounded);progress.report(name,total,total,true);reply(out,200,"OK");}catch(IOException e){if(!closed)failure.accept(name);reply(out,500,"Save failed");}return;}
   reply(out,404,"Not found");
  }catch(IOException|RuntimeException ignored){}finally{sockets.remove(socket);}}
- private void copy(InputStream in,OutputStream out,String name,long total)throws IOException{byte[] b=new byte[65536];long done=0,last=0;int n;while((n=in.read(b))!=-1){out.write(b,0,n);done+=n;if(done-last>=256*1024){last=done;progress.report(name,done,total,false);}}if(total>=0&&done!=total)throw new EOFException();out.flush();progress.report(name,done,total,true);}
+ private void copy(InputStream in,OutputStream out,String name,long total)throws IOException{byte[] b=new byte[65536];long done=0,last=0;int n;while((n=in.read(b))!=-1){if(total>=0&&n>total-done)throw new IOException("File changed after selection");out.write(b,0,n);done+=n;if(done-last>=256*1024){last=done;progress.report(name,done,total,false);}}if(total>=0&&done!=total)throw new EOFException();out.flush();progress.report(name,done,total,true);}
  private static void headers(OutputStream out,int status,String type,long len,String extra)throws IOException {String reason=status==200?"OK":"Error";String h="HTTP/1.1 "+status+" "+reason+"\r\nContent-Type: "+type+"\r\n"+(len>=0?"Content-Length: "+len+"\r\n":"")+"Connection: close\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; form-action 'none'; frame-ancestors 'none'\r\n"+extra+"\r\n";out.write(h.getBytes(StandardCharsets.UTF_8));}
  private static void reply(OutputStream out,int status,String text)throws IOException{byte[] b=text.getBytes(StandardCharsets.UTF_8);headers(out,status,"text/plain; charset=utf-8",b.length,"");out.write(b);out.flush();}
  private static String esc(String s){return s.replace("&","&amp;").replace("<","&lt;").replace(">","&gt;").replace("\"","&quot;").replace("'","&#39;");}

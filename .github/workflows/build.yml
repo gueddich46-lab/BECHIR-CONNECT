@@ -1,13 +1,15 @@
-name: BECHIR CONNECT 0.7 - Wi-Fi QR and files QR
+name: BECHIR CONNECT 0.8 audited signed candidate
 on:
   push:
-    branches: [v0.7-qr]
+    branches: [connect-v0.8-official-development]
   workflow_dispatch:
 permissions:
-  contents: write
+  contents: read
 jobs:
-  build:
-    runs-on: ubuntu-latest
+  check:
+    if: github.ref == 'refs/heads/connect-v0.8-official-development'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -17,45 +19,91 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - name: Local server smoke test
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+      - name: Verify approved original APK and exact catalog icon
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
+          test "$(git hash-object app/src/main/res/drawable-nodpi/connect_official.webp)" = '5bdbf29d05ad17c842a046011a4ee710ebc23157'
+          mkdir "$RUNNER_TEMP/old"
+          gh release download connect-v0.7 --pattern BECHIR-CONNECT-0.7.apk --dir "$RUNNER_TEMP/old"
+          old="$RUNNER_TEMP/old/BECHIR-CONNECT-0.7.apk"
+          echo "dc7e0223505ecce15ebff39b0c3ff01ebaf5ee78447a95a6911ae911c59c9f83  $old" | sha256sum -c -
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          "$tools/aapt" dump badging "$old" | grep "^package: name='com.bechir.connect' versionCode='11' versionName='0.7'"
+          "$tools/apksigner" verify --print-certs "$old" | tee "$RUNNER_TEMP/old-cert.txt"
+          grep -q '6cba349202e0370273847d22ae74989204cd948ad03a4816516c25b84a3c59d0' "$RUNNER_TEMP/old-cert.txt"
+      - name: Test local transfer, QR, and integrity regressions
+        run: |
+          set -euo pipefail
           mkdir -p /tmp/connect-test
-          javac -d /tmp/connect-test app/src/main/java/com/bechir/connect/LocalServer.java app/src/main/java/com/bechir/connect/NativeClient.java tests/LocalServerTest.java tests/NativeClientTest.java app/src/main/java/com/bechir/connect/WifiQr.java tests/WifiQrTest.java
+          javac -d /tmp/connect-test app/src/main/java/com/bechir/connect/{LocalServer,NativeClient,WifiQr}.java tests/*.java
           java -cp /tmp/connect-test com.bechir.connect.WifiQrTest
           java -Dsun.net.http.allowRestrictedHeaders=true -cp /tmp/connect-test LocalServerTest
           java -cp /tmp/connect-test NativeClientTest
-      - run: gradle assembleDebug
-      - name: Verify QR runtime classes in APK
-        shell: bash
+          java -cp /tmp/connect-test TransferIntegrityTest
+      - name: Compile Android and verify scanner and service
         run: |
           set -euo pipefail
-          DEXDUMP="$(find "$ANDROID_HOME/build-tools" -name dexdump | sort -V | tail -1)"
-          test -x "$DEXDUMP"
+          gradle --no-daemon :app:assembleDebug
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          tools="$ANDROID_HOME/build-tools/35.0.0"
           mkdir -p /tmp/connect-dex
-          unzip -o app/build/outputs/apk/debug/app-debug.apk 'classes*.dex' -d /tmp/connect-dex
-          for dex in /tmp/connect-dex/classes*.dex; do
-            "$DEXDUMP" "$dex" >> /tmp/connect-dex/classes.txt
-          done
-          for cls in androidx/core/content/ContextCompat androidx/core/app/ActivityCompat com/journeyapps/barcodescanner/CaptureManager com/bechir/connect/PortraitCaptureActivity; do
+          unzip -o "$apk" 'classes*.dex' -d /tmp/connect-dex
+          for dex in /tmp/connect-dex/classes*.dex; do "$tools/dexdump" "$dex" >> /tmp/connect-dex/classes.txt; done
+          for cls in androidx/core/content/ContextCompat androidx/core/app/ActivityCompat com/journeyapps/barcodescanner/CaptureManager com/bechir/connect/PortraitCaptureActivity com/bechir/connect/TransferSessionService; do
             grep -E "Class descriptor[[:space:]]*: 'L${cls};'" /tmp/connect-dex/classes.txt
           done
-      - uses: actions/upload-artifact@v4
-        with:
-          name: BECHIR-CONNECT-0.7-APK
-          path: app/build/outputs/apk/debug/app-debug.apk
-
-      - name: Verify package and version, publish direct APK
+      - name: Build release only with owner permanent key and verify
         env:
-          GH_TOKEN: ${{ github.token }}
-        shell: bash
+          CONNECT_KEYSTORE_B64: ${{ secrets.CONNECT_KEYSTORE_B64 }}
+          CONNECT_KEYSTORE_PASSWORD: ${{ secrets.CONNECT_KEYSTORE_PASSWORD }}
+          CONNECT_KEY_ALIAS: ${{ secrets.CONNECT_KEY_ALIAS }}
+          CONNECT_KEY_PASSWORD: ${{ secrets.CONNECT_KEY_PASSWORD }}
+          CONNECT_SIGNER_SHA256: ${{ secrets.CONNECT_SIGNER_SHA256 }}
         run: |
           set -euo pipefail
-          APK=app/build/outputs/apk/debug/app-debug.apk
-          AAPT="$(find "$ANDROID_HOME/build-tools" -name aapt | sort -V | tail -1)"
-          "$AAPT" dump badging "$APK" | grep -F "package: name='com.bechir.connect' versionCode='11' versionName='0.7'"
-          cp "$APK" BECHIR-CONNECT-0.7.apk
-          if gh release view connect-v0.7 >/dev/null 2>&1; then
-            echo "Release already exists; not overwriting an approved asset."
-            exit 0
-          fi
-          gh release create connect-v0.7 BECHIR-CONNECT-0.7.apk --target "$GITHUB_SHA" --title "BECHIR CONNECT 0.7" --notes "Wi-Fi connection QR and separate file transfer QR; based on tested 0.6. Android debug APK. Device compatibility of the new QR flow requires testing."
+          umask 077
+          for n in CONNECT_KEYSTORE_B64 CONNECT_KEYSTORE_PASSWORD CONNECT_KEY_ALIAS CONNECT_KEY_PASSWORD CONNECT_SIGNER_SHA256; do
+            if [ -z "${!n}" ]; then echo 'Waiting for owner permanent key; no release artifact.'; exit 1; fi
+          done
+          export CONNECT_KEYSTORE_PATH="$RUNNER_TEMP/connect-owner.p12"
+          trap 'rm -f "$CONNECT_KEYSTORE_PATH"' EXIT
+          expected="$(printf '%s' "$CONNECT_SIGNER_SHA256" | tr -d '[:space:]:' | tr '[:upper:]' '[:lower:]')"
+          [[ "$expected" =~ ^[a-f0-9]{64}$ ]]
+          printf '%s' "$CONNECT_KEYSTORE_B64" | base64 -d > "$CONNECT_KEYSTORE_PATH"
+          unset CONNECT_KEYSTORE_B64
+          gradle --no-daemon :app:assembleRelease
+          unset CONNECT_KEYSTORE_PASSWORD CONNECT_KEY_PASSWORD CONNECT_KEY_ALIAS
+          apk=app/build/outputs/apk/release/app-release.apk
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          "$tools/apksigner" verify --verbose --print-certs "$apk" > "$RUNNER_TEMP/new-cert.txt"
+          test "$(grep -c '^Signer #[0-9]* certificate SHA-256 digest:' "$RUNNER_TEMP/new-cert.txt")" -eq 1
+          actual="$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$RUNNER_TEMP/new-cert.txt" | tr -d '[:space:]:' | tr '[:upper:]' '[:lower:]')"
+          test "$actual" = "$expected"
+          if grep -qi 'CN=Android Debug' "$RUNNER_TEMP/new-cert.txt"; then exit 1; fi
+          "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/new-badging.txt"
+          grep "^package: name='com.bechir.connect' versionCode='12' versionName='0.8'" "$RUNNER_TEMP/new-badging.txt"
+          grep -q "^application-label:'BECHIR CONNECT'" "$RUNNER_TEMP/new-badging.txt"
+          if grep -q '^application-debuggable' "$RUNNER_TEMP/new-badging.txt"; then exit 1; fi
+          python3 - <<'PY'
+          from zipfile import ZipFile
+          from pathlib import Path
+          icon=Path('app/src/main/res/drawable-nodpi/connect_official.webp').read_bytes()
+          with ZipFile('app/build/outputs/apk/release/app-release.apk') as z:
+              assert any(z.read(n)==icon for n in z.namelist() if n.startswith('res/') and n.endswith('.webp')), 'Exact approved icon missing'
+          print('PASS exact approved launcher image')
+          PY
+          mkdir -p output
+          cp "$apk" output/BECHIR-CONNECT-0.8.apk
+          (cd output && sha256sum BECHIR-CONNECT-0.8.apk > SHA256.txt)
+          echo 'PASS owner permanent certificate and release identity. No publication.'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BECHIR-CONNECT-0.8-SIGNED
+          path: output/
+          if-no-files-found: error
+          retention-days: 30

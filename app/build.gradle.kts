@@ -2,7 +2,17 @@ plugins { id("com.android.application") }
 android {
  namespace = "com.bechir.connect"
  compileSdk = 35
- defaultConfig { applicationId = "com.bechir.connect"; minSdk = 29; targetSdk = 34; versionCode = 11; versionName = "0.7" }
+ defaultConfig { applicationId = "com.bechir.connect"; minSdk = 29; targetSdk = 34; versionCode = 12; versionName = "0.8" }
+ signingConfigs {
+  create("owner") {
+   storeFile = System.getenv("CONNECT_KEYSTORE_PATH")?.let { file(it) }
+   storePassword = System.getenv("CONNECT_KEYSTORE_PASSWORD")
+   keyAlias = System.getenv("CONNECT_KEY_ALIAS")
+   keyPassword = System.getenv("CONNECT_KEY_PASSWORD")
+   storeType = "PKCS12"
+  }
+ }
+ buildTypes { getByName("release") { signingConfig = signingConfigs.getByName("owner") } }
  compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
 }
 // Keep the Kotlin standard library modules on the same version to avoid duplicate DEX classes.
